@@ -1,0 +1,14 @@
+@import 'tailwindcss';
+
+html {
+  direction: rtl;
+}
+
+@layer utilities {
+  .rtl {
+    direction: rtl;
+  }
+  .ltr {
+    direction: ltr;
+  }
+}
