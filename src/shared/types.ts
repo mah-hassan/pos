@@ -4,13 +4,13 @@
 export type ProductMeasurementType = 'unit' | 'weight'
 
 // Pricing types for retail vs wholesale
-export type PricingType = 'retail' | 'wholesale'
+export type SaleType = 'retail' | 'wholesale' | 'both'
 
 /**
  * Stock package definition - how the owner thinks about inventory
  * Examples: كرتونة (carton), شيكارة (bag), علبة (box)
  */
-export interface StockPackage {
+export interface PackageDefinition {
   label: string // e.g., "كرتونة", "شيكارة", "علبة"
   packageSize: number // How many pieces or kg per package
 }
@@ -27,28 +27,30 @@ export interface StockPackage {
 export interface Product {
   id: number
   name: string
-  category: string
-  measurementType: ProductMeasurementType // 'unit' for pieces, 'weight' for kg
-
-  // Stock management (all stored in base units internally)
-  currentStock: number // pieces or kg
-  lowStockThreshold: number // pieces or kg (but entered/displayed as packages)
-
-  // Package definition for owner interaction
-  stockPackage: StockPackage // How stock is managed (cartons, bags, etc.)
-
-  // Dual pricing system
-  retailPrice: number // Price per piece or per kg for retail customers
-  wholesalePrice: number // Price per piece or per kg for wholesale customers
-
-  // Product status and metadata
-  isActive: boolean // Allows disabling without losing history
   barcode?: string
   description?: string
+  measurementType: ProductMeasurementType // 'unit' for pieces, 'weight' for kg
+  saleType: SaleType // How the product is sold: retail, wholesale, or both
+
+  // Stock management (all stored in base units internally)
+  // Optional for weight products (tracked at sale time)
+  saleStock?: StockInformation
+  inventoryStock?: StockInformation
+  // Package definition for owner interaction
+  packageDefinition?: PackageDefinition // How stock is managed (cartons, bags, etc.)
+
+  // Dual pricing system
+  retailPrice?: number // Price per piece or per kg for retail customers
+  wholesalePrice?: number // Price per piece or per kg for wholesale customers
+
   createdAt?: Date
   updatedAt?: Date
 }
-
+export interface StockInformation {
+  stock: number
+  threshold: number
+  alert: boolean // Whether alert is enabled for this stock threshold
+}
 /**
  * Sale item that can handle both unit and weight products with pricing type
  */
@@ -61,7 +63,7 @@ export interface SaleItem {
   quantity: number // Always in base units for consistency
 
   // Pricing information
-  pricingType: PricingType // 'retail' or 'wholesale'
+  saleType: SaleType // 'retail' or 'wholesale'
   unitPrice: number // Price per piece or per kg
   totalPrice: number // quantity × unitPrice
 }
@@ -77,18 +79,58 @@ export interface Sale {
 }
 
 /**
- * Helper type for displaying stock in package units (for UI)
- * This is computed from base units ÷ package size
+ * Complete Invoice - Simple cash-based system
+ */
+export interface Invoice {
+  id: number
+  invoiceNumber: string // Auto-generated invoice number (e.g., "INV-20260109-001")
+  items: SaleItem[]
+  totalAmount: number
+  createdAt: Date
+  updatedAt?: Date
+}
+
+/**
+ * Display-optimized product information for UI
+ * Converts base units to user-friendly package/unit format
  */
 export interface ProductStockDisplay {
-  productId: number
+  // Basic info
+  id: number
   name: string
-  category: string
-  packageLabel: string // e.g., "كرتونة"
-  packagesInStock: number // currentStock ÷ packageSize
-  lowStockPackageThreshold: number // lowStockThreshold ÷ packageSize
-  isLowStock: boolean // currentStock <= lowStockThreshold
-  isActive: boolean
-  retailPrice: number
-  wholesalePrice: number
+  barcode?: string
+  description?: string
+
+  // Product type
+  measurementType: ProductMeasurementType
+  saleType: SaleType
+
+  // Stock display (sale stock)
+  saleStock?: {
+    quantity: number // Whole packages or units
+    remainingPieces?: number // Remaining pieces when using package display
+    threshold: number
+    unit: string // e.g., "كرتونة", "قطعة", "كيلو"
+    isLowStock: boolean
+    alertEnabled: boolean
+  }
+
+  // Stock display (inventory stock)
+  inventoryStock?: {
+    quantity: number
+    threshold: number
+    unit: string
+    isLowStock: boolean
+    alertEnabled: boolean
+  }
+
+  // Pricing
+  retailPrice?: number
+  wholesalePrice?: number
+
+  // Package info (if applicable)
+  packageInfo?: {
+    label: string // e.g., "كرتونة"
+    size: number // Items per package
+  }
 }

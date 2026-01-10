@@ -29,30 +29,84 @@ export const baseUnitsToPackages = (baseUnits: number, packageSize: number): num
 }
 
 /**
- * Convert product to display format with package units
+ * Convert product to display format with user-friendly units
  * @param product - Product with base units
- * @returns Product display data with package units
+ * @returns Product display data optimized for UI
  */
 export const productToDisplayFormat = (product: Product): ProductStockDisplay => {
-  const packagesInStock = baseUnitsToPackages(
-    product.currentStock,
-    product.stockPackage.packageSize
-  )
-  const lowStockPackageThreshold = baseUnitsToPackages(
-    product.lowStockThreshold,
-    product.stockPackage.packageSize
-  )
+  const pkg = product.packageDefinition
+
+  // Determine the unit label based on product type
+  const getUnitLabel = (): string => {
+    if (product.measurementType === 'weight') {
+      return 'كيلو'
+    }
+    if (pkg) {
+      return pkg.label // e.g., "كرتونة", "علبة"
+    }
+    return 'قطعة' // Default for unit-based without package
+  }
+
+  const unitLabel = getUnitLabel()
+
+  // Convert sale stock to display format
+  const saleStock = product.saleStock
+    ? (() => {
+        if (pkg) {
+          // Calculate whole packages and remaining pieces
+          const wholePackages = Math.floor(product.saleStock.stock / pkg.packageSize)
+          const remainingPieces = product.saleStock.stock % pkg.packageSize
+          return {
+            quantity: wholePackages,
+            remainingPieces: remainingPieces,
+            threshold: baseUnitsToPackages(product.saleStock.threshold, pkg.packageSize),
+            unit: unitLabel,
+            isLowStock: product.saleStock.stock <= product.saleStock.threshold,
+            alertEnabled: product.saleStock.alert
+          }
+        } else {
+          return {
+            quantity: product.saleStock.stock,
+            threshold: product.saleStock.threshold,
+            unit: unitLabel,
+            isLowStock: product.saleStock.stock <= product.saleStock.threshold,
+            alertEnabled: product.saleStock.alert
+          }
+        }
+      })()
+    : undefined
+
+  // Convert inventory stock to display format
+  const inventoryStock = product.inventoryStock
+    ? {
+        quantity: pkg
+          ? baseUnitsToPackages(product.inventoryStock.stock, pkg.packageSize)
+          : product.inventoryStock.stock,
+        threshold: pkg
+          ? baseUnitsToPackages(product.inventoryStock.threshold, pkg.packageSize)
+          : product.inventoryStock.threshold,
+        unit: unitLabel,
+        isLowStock: product.inventoryStock.stock <= product.inventoryStock.threshold,
+        alertEnabled: product.inventoryStock.alert
+      }
+    : undefined
 
   return {
-    productId: product.id,
+    id: product.id,
     name: product.name,
-    category: product.category,
-    packageLabel: product.stockPackage.label,
-    packagesInStock,
-    lowStockPackageThreshold,
-    isLowStock: product.currentStock <= product.lowStockThreshold,
-    isActive: product.isActive,
+    barcode: product.barcode,
+    description: product.description,
+    measurementType: product.measurementType,
+    saleType: product.saleType,
+    saleStock,
+    inventoryStock,
     retailPrice: product.retailPrice,
-    wholesalePrice: product.wholesalePrice
+    wholesalePrice: product.wholesalePrice,
+    packageInfo: pkg
+      ? {
+          label: pkg.label,
+          size: pkg.packageSize
+        }
+      : undefined
   }
 }

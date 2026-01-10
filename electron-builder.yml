@@ -13,6 +13,8 @@ files:
 asarUnpack:
   - resources/**
 asar: false
+npmRebuild: false
+buildDependenciesFromSource: false
 win:
   executableName: AbuAliMarket
   icon: build/icon.ico
@@ -56,7 +58,6 @@ linux:
   category: Utility
 appImage:
   artifactName: ${name}-${version}.${ext}
-npmRebuild: false
 publish:
   provider: generic
   url: https://example.com/auto-updates

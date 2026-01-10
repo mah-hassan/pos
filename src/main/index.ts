@@ -2,6 +2,24 @@ import { app, shell, BrowserWindow, ipcMain, dialog } from 'electron'
 import { join } from 'path'
 import { electronApp, optimizer, is } from '@electron-toolkit/utils'
 import icon from '../../resources/icon.png?asset'
+import {
+  IPC_CHANNELS,
+  createSuccessResponse,
+  createErrorResponse,
+  ERROR_CODES,
+  PingResponse
+} from '../shared/ipc'
+import { registerProductHandlers } from './handlers/productHandlers'
+import { registerInvoiceHandlers } from './handlers/invoiceHandlers'
+import { backupDatabaseHandler } from './handlers/system/backup-database.handler'
+import { closeDatabase, getDatabase } from './database/connection'
+
+// Log application paths on startup
+console.log('=== Application Paths ===')
+console.log('App Path:', app.getAppPath())
+console.log('User Data Path:', app.getPath('userData'))
+console.log('Temp Path:', app.getPath('temp'))
+console.log('========================')
 
 // Add error handling
 process.on('uncaughtException', (error) => {
@@ -86,8 +104,39 @@ app.whenReady().then(() => {
     optimizer.watchWindowShortcuts(window)
   })
 
-  // IPC test
-  ipcMain.on('ping', () => console.log('pong'))
+  // ============================================
+  // IPC Handlers - Unified Response System
+  // ============================================
+
+  // Initialize database on startup
+  try {
+    console.log('Initializing database...')
+    getDatabase()
+    console.log('Database initialized successfully')
+  } catch (error) {
+    console.error('Failed to initialize database on startup:', error)
+  }
+
+  // Register all product handlers
+  registerProductHandlers()
+
+  // Register all invoice handlers
+  registerInvoiceHandlers()
+
+  // System backup handler
+  ipcMain.handle(IPC_CHANNELS.BACKUP_DATABASE, backupDatabaseHandler)
+
+  // System ping - health check
+  ipcMain.handle(IPC_CHANNELS.PING, async (): Promise<PingResponse> => {
+    try {
+      return createSuccessResponse({ message: 'pong' }, 'System is responding')
+    } catch (error) {
+      return createErrorResponse(ERROR_CODES.UNKNOWN_ERROR, 'Failed to ping', error)
+    }
+  })
+
+  // Legacy ping handler (keeping for backwards compatibility)
+  ipcMain.on('ping', () => {})
 
   createWindow()
 
@@ -109,3 +158,8 @@ app.on('window-all-closed', () => {
 
 // In this file you can include the rest of your app's specific main process
 // code. You can also put them in separate files and require them here.
+
+// Close database on app quit
+app.on('quit', () => {
+  closeDatabase()
+})
