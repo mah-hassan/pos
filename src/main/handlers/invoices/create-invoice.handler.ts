@@ -22,7 +22,7 @@ export async function createInvoiceHandler(
       }
     }
 
-    const repository = new InvoiceRepository()
+    const repository = InvoiceRepository.getInstance()
     const createdInvoice = repository.create(invoice)
 
     return {

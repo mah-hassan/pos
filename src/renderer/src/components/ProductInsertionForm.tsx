@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react'
+import React, { useState, useEffect, useRef } from 'react'
 import {
   Package,
   Barcode,
@@ -13,6 +13,8 @@ import { Product, ProductMeasurementType, PackageDefinition, SaleType } from '..
 import { packagesToBaseUnits } from '../../../utils/stockConversions'
 import { handleIPCResponse } from '../../../shared/ipc'
 import { useBarcodeScanner } from '../hooks/useBarcodeScanner'
+import { validatePrice as sharedValidatePrice } from '../utils/formValidation'
+import { extractProductCodeForStorage } from '../../../shared/utils'
 
 interface ProductFormData {
   // Step 1: Main Info
@@ -41,9 +43,9 @@ interface ProductFormData {
   inventoryLowStockThreshold: number
   inventoryStockAlert: boolean
 
-  // Pricing
-  retailPrice: number
-  wholesalePrice: number
+  // Pricing (can be string while typing, number after validation)
+  retailPrice: number | string
+  wholesalePrice: number | string
 }
 
 const initialFormData: ProductFormData = {
@@ -65,8 +67,8 @@ const initialFormData: ProductFormData = {
   inventoryUnitStock: 0,
   inventoryLowStockThreshold: 0,
   inventoryStockAlert: true,
-  retailPrice: 0,
-  wholesalePrice: 0
+  retailPrice: '',
+  wholesalePrice: ''
 }
 
 interface ProductInsertionFormProps {
@@ -86,6 +88,7 @@ export const ProductInsertionForm: React.FC<ProductInsertionFormProps> = ({
     type: 'success' | 'error'
     text: string
   } | null>(null)
+  const nameInputRef = useRef<HTMLInputElement>(null)
 
   // Barcode scanner integration - auto-fill barcode field when scanning
   const { barcode: _scannedBarcode, isScanning } = useBarcodeScanner({
@@ -98,6 +101,13 @@ export const ProductInsertionForm: React.FC<ProductInsertionFormProps> = ({
     minLength: 4,
     enabled: step === 1 // Only enable scanner on step 1 (main info)
   })
+
+  // Focus name input when component mounts or when returning to step 1
+  useEffect(() => {
+    if (step === 1) {
+      nameInputRef.current?.focus()
+    }
+  }, [step])
 
   // Auto-set saleType to retail for weight products
   useEffect(() => {
@@ -113,6 +123,14 @@ export const ProductInsertionForm: React.FC<ProductInsertionFormProps> = ({
     }
   }
 
+  const validatePrice = (value: string | number, fieldName: string): number | null => {
+    return sharedValidatePrice(
+      value,
+      (error) => setErrors((prev) => ({ ...prev, [fieldName]: error })),
+      () => setErrors((prev) => ({ ...prev, [fieldName]: '' }))
+    )
+  }
+
   const validateStep1 = (): boolean => {
     const newErrors: Record<string, string> = {}
     if (!formData.name.trim()) newErrors.name = 'اسم المنتج مطلوب'
@@ -123,26 +141,41 @@ export const ProductInsertionForm: React.FC<ProductInsertionFormProps> = ({
   const validateStep2 = (): boolean => {
     const newErrors: Record<string, string> = {}
 
+    // Validate and convert price fields if they are strings
+    const retailPriceNum =
+      typeof formData.retailPrice === 'string'
+        ? parseFloat(formData.retailPrice)
+        : formData.retailPrice
+    const wholesalePriceNum =
+      typeof formData.wholesalePrice === 'string'
+        ? parseFloat(formData.wholesalePrice)
+        : formData.wholesalePrice
+
     if (formData.measurementType === 'weight') {
       // Weight: only retail price required
-      if (formData.retailPrice <= 0) newErrors.retailPrice = 'السعر مطلوب'
+      if (isNaN(retailPriceNum) || retailPriceNum <= 0) {
+        newErrors.retailPrice = 'يجب إدخال سعر صحيح أكبر من صفر'
+      }
     } else if (formData.measurementType === 'unit') {
       if (formData.saleType === 'both') {
         // Both: package definition and dual prices
         if (!formData.packageLabel.trim()) newErrors.packageLabel = 'اسم العبوة مطلوب'
         if (formData.packageSize <= 0) newErrors.packageSize = 'حجم العبوة يجب أن يكون أكبر من صفر'
-        if (formData.salePackages < 0)
-          newErrors.salePackages = 'عدد العبوات لا يمكن أن يكون سالباً'
-        if (formData.salePieces < 0)
-          newErrors.salePieces = 'عدد القطع لا يمكن أن يكون سالباً'
+        if (formData.salePackages < 0) newErrors.salePackages = 'عدد العبوات لا يمكن أن يكون سالباً'
+        if (formData.salePieces < 0) newErrors.salePieces = 'عدد القطع لا يمكن أن يكون سالباً'
         if (formData.saleLowStockPackageThreshold < 0)
           newErrors.saleLowStockPackageThreshold = 'حد التنبيه لا يمكن أن يكون سالباً'
         if (formData.inventoryPackageStock < 0)
           newErrors.inventoryPackageStock = 'كمية المخزون لا يمكن أن تكون سالبة'
         if (formData.inventoryLowStockPackageThreshold < 0)
           newErrors.inventoryLowStockPackageThreshold = 'حد التنبيه لا يمكن أن يكون سالباً'
-        if (formData.retailPrice <= 0) newErrors.retailPrice = 'السعر القطاعي مطلوب'
-        if (formData.wholesalePrice <= 0) newErrors.wholesalePrice = 'سعر الجملة مطلوب'
+
+        if (isNaN(retailPriceNum) || retailPriceNum <= 0) {
+          newErrors.retailPrice = 'يجب إدخال سعر قطاعي صحيح أكبر من صفر'
+        }
+        if (isNaN(wholesalePriceNum) || wholesalePriceNum <= 0) {
+          newErrors.wholesalePrice = 'يجب إدخال سعر جملة صحيح أكبر من صفر'
+        }
       } else {
         // Retail or wholesale only: unit stock fields
         if (formData.saleUnitStock < 0) newErrors.saleUnitStock = 'كمية البيع لا يمكن أن تكون سالبة'
@@ -153,10 +186,16 @@ export const ProductInsertionForm: React.FC<ProductInsertionFormProps> = ({
         if (formData.inventoryLowStockThreshold < 0)
           newErrors.inventoryLowStockThreshold = 'حد التنبيه لا يمكن أن يكون سالباً'
 
-        if (formData.saleType === 'retail' && formData.retailPrice <= 0)
-          newErrors.retailPrice = 'السعر القطاعي مطلوب'
-        if (formData.saleType === 'wholesale' && formData.wholesalePrice <= 0)
-          newErrors.wholesalePrice = 'سعر الجملة مطلوب'
+        if (formData.saleType === 'retail') {
+          if (isNaN(retailPriceNum) || retailPriceNum <= 0) {
+            newErrors.retailPrice = 'يجب إدخال سعر قطاعي صحيح أكبر من صفر'
+          }
+        }
+        if (formData.saleType === 'wholesale') {
+          if (isNaN(wholesalePriceNum) || wholesalePriceNum <= 0) {
+            newErrors.wholesalePrice = 'يجب إدخال سعر جملة صحيح أكبر من صفر'
+          }
+        }
       }
     }
 
@@ -185,11 +224,23 @@ export const ProductInsertionForm: React.FC<ProductInsertionFormProps> = ({
     // Build product object based on configuration
     const base = {
       name: formData.name,
-      barcode: formData.barcode || undefined,
+      barcode: formData.barcode
+        ? extractProductCodeForStorage(formData.barcode, formData.measurementType)
+        : undefined,
       description: formData.description || undefined,
       measurementType: formData.measurementType,
       saleType: formData.saleType
     } as Omit<Product, 'id' | 'createdAt' | 'updatedAt'>
+
+    // Ensure prices are numbers
+    const retailPriceNum =
+      typeof formData.retailPrice === 'string'
+        ? parseFloat(formData.retailPrice)
+        : formData.retailPrice
+    const wholesalePriceNum =
+      typeof formData.wholesalePrice === 'string'
+        ? parseFloat(formData.wholesalePrice)
+        : formData.wholesalePrice
 
     let product: Omit<Product, 'id' | 'createdAt' | 'updatedAt'> = base
 
@@ -197,7 +248,7 @@ export const ProductInsertionForm: React.FC<ProductInsertionFormProps> = ({
       // Weight product: retail only, no stock tracking
       product = {
         ...base,
-        retailPrice: formData.retailPrice
+        retailPrice: retailPriceNum
       }
     } else if (formData.measurementType === 'unit') {
       if (formData.saleType === 'both') {
@@ -208,7 +259,7 @@ export const ProductInsertionForm: React.FC<ProductInsertionFormProps> = ({
         }
 
         // Convert sale stock from packages + pieces to base units
-        const baseSaleStock = (formData.salePackages * formData.packageSize) + formData.salePieces
+        const baseSaleStock = formData.salePackages * formData.packageSize + formData.salePieces
         const baseSaleThreshold = packagesToBaseUnits(
           formData.saleLowStockPackageThreshold,
           formData.packageSize
@@ -235,8 +286,8 @@ export const ProductInsertionForm: React.FC<ProductInsertionFormProps> = ({
             threshold: baseInventoryThreshold,
             alert: formData.inventoryStockAlert
           },
-          retailPrice: formData.retailPrice,
-          wholesalePrice: formData.wholesalePrice
+          retailPrice: retailPriceNum,
+          wholesalePrice: wholesalePriceNum
         }
       } else {
         // Unit with retail or wholesale only: unit counts in sale and inventory
@@ -252,21 +303,18 @@ export const ProductInsertionForm: React.FC<ProductInsertionFormProps> = ({
             threshold: formData.inventoryLowStockThreshold,
             alert: formData.inventoryStockAlert
           },
-          retailPrice: formData.saleType === 'retail' ? formData.retailPrice : undefined,
-          wholesalePrice: formData.saleType === 'wholesale' ? formData.wholesalePrice : undefined
+          retailPrice: formData.saleType === 'retail' ? retailPriceNum : undefined,
+          wholesalePrice: formData.saleType === 'wholesale' ? wholesalePriceNum : undefined
         }
       }
     }
 
     try {
-      console.log('Creating product:', product)
-
       // Call IPC to create product
       const response = await window.api.product.create(product)
 
       handleIPCResponse(response, {
         onSuccess: (createdProduct) => {
-          console.log('Product created successfully:', createdProduct)
           setSubmitMessage({ type: 'success', text: 'تم إضافة المنتج بنجاح' })
 
           // Reset form after short delay
@@ -274,6 +322,10 @@ export const ProductInsertionForm: React.FC<ProductInsertionFormProps> = ({
             setFormData(initialFormData)
             setStep(1)
             setSubmitMessage(null)
+            // Restore focus to name input after form reset
+            setTimeout(() => {
+              nameInputRef.current?.focus()
+            }, 100)
             onSuccess?.()
           }, 1500)
         },
@@ -341,6 +393,7 @@ export const ProductInsertionForm: React.FC<ProductInsertionFormProps> = ({
                     اسم المنتج *
                   </label>
                   <input
+                    ref={nameInputRef}
                     type="text"
                     value={formData.name}
                     onChange={(e) => handleInputChange('name', e.target.value)}
@@ -452,10 +505,16 @@ export const ProductInsertionForm: React.FC<ProductInsertionFormProps> = ({
                   </label>
                   <input
                     type="text"
-                    value={formData.retailPrice}
-                    onChange={(e) =>
-                      handleInputChange('retailPrice', parseFloat(e.target.value) || 0)
-                    }
+                    value={formData.retailPrice === '' ? '' : String(formData.retailPrice)}
+                    onChange={(e) => handleInputChange('retailPrice', e.target.value)}
+                    onBlur={(e) => {
+                      if (e.target.value.trim() && e.target.value !== '') {
+                        const validated = validatePrice(e.target.value, 'retailPrice')
+                        if (validated !== null) {
+                          handleInputChange('retailPrice', validated)
+                        }
+                      }
+                    }}
                     className={`w-full px-3 py-2 border rounded-md focus:ring-2 focus:ring-blue-500 focus:border-blue-500 ${
                       errors.retailPrice ? 'border-red-500' : 'border-gray-300'
                     }`}
@@ -734,13 +793,20 @@ export const ProductInsertionForm: React.FC<ProductInsertionFormProps> = ({
                           </label>
                           <input
                             type="text"
-                            value={formData.retailPrice}
-                            onChange={(e) =>
-                              handleInputChange('retailPrice', parseFloat(e.target.value) || 0)
-                            }
+                            value={formData.retailPrice === '' ? '' : String(formData.retailPrice)}
+                            onChange={(e) => handleInputChange('retailPrice', e.target.value)}
+                            onBlur={(e) => {
+                              if (e.target.value.trim() && e.target.value !== '') {
+                                const validated = validatePrice(e.target.value, 'retailPrice')
+                                if (validated !== null) {
+                                  handleInputChange('retailPrice', validated)
+                                }
+                              }
+                            }}
                             className={`w-full px-3 py-2 border rounded-md focus:ring-2 focus:ring-blue-500 focus:border-blue-500 ${
                               errors.retailPrice ? 'border-red-500' : 'border-gray-300'
                             }`}
+                            placeholder="0.00"
                           />
                           {errors.retailPrice && (
                             <p className="text-red-500 text-sm mt-1">{errors.retailPrice}</p>
@@ -753,13 +819,22 @@ export const ProductInsertionForm: React.FC<ProductInsertionFormProps> = ({
                           </label>
                           <input
                             type="text"
-                            value={formData.wholesalePrice}
-                            onChange={(e) =>
-                              handleInputChange('wholesalePrice', parseFloat(e.target.value) || 0)
+                            value={
+                              formData.wholesalePrice === '' ? '' : String(formData.wholesalePrice)
                             }
+                            onChange={(e) => handleInputChange('wholesalePrice', e.target.value)}
+                            onBlur={(e) => {
+                              if (e.target.value.trim() && e.target.value !== '') {
+                                const validated = validatePrice(e.target.value, 'wholesalePrice')
+                                if (validated !== null) {
+                                  handleInputChange('wholesalePrice', validated)
+                                }
+                              }
+                            }}
                             className={`w-full px-3 py-2 border rounded-md focus:ring-2 focus:ring-blue-500 focus:border-blue-500 ${
                               errors.wholesalePrice ? 'border-red-500' : 'border-gray-300'
                             }`}
+                            placeholder="0.00"
                           />
                           {errors.wholesalePrice && (
                             <p className="text-red-500 text-sm mt-1">{errors.wholesalePrice}</p>
@@ -915,15 +990,29 @@ export const ProductInsertionForm: React.FC<ProductInsertionFormProps> = ({
                           type="text"
                           value={
                             formData.saleType === 'retail'
-                              ? formData.retailPrice
-                              : formData.wholesalePrice
+                              ? formData.retailPrice === ''
+                                ? ''
+                                : String(formData.retailPrice)
+                              : formData.wholesalePrice === ''
+                                ? ''
+                                : String(formData.wholesalePrice)
                           }
-                          onChange={(e) =>
+                          onChange={(e) => {
                             handleInputChange(
                               formData.saleType === 'retail' ? 'retailPrice' : 'wholesalePrice',
-                              parseFloat(e.target.value) || 0
+                              e.target.value
                             )
-                          }
+                          }}
+                          onBlur={(e) => {
+                            if (e.target.value.trim() && e.target.value !== '') {
+                              const fieldName =
+                                formData.saleType === 'retail' ? 'retailPrice' : 'wholesalePrice'
+                              const validated = validatePrice(e.target.value, fieldName)
+                              if (validated !== null) {
+                                handleInputChange(fieldName, validated)
+                              }
+                            }
+                          }}
                           className={`w-full px-3 py-2 border rounded-md focus:ring-2 focus:ring-blue-500 focus:border-blue-500 ${
                             formData.saleType === 'retail'
                               ? errors.retailPrice
@@ -933,6 +1022,7 @@ export const ProductInsertionForm: React.FC<ProductInsertionFormProps> = ({
                                 ? 'border-red-500'
                                 : 'border-gray-300'
                           }`}
+                          placeholder="0.00"
                         />
                         {formData.saleType === 'retail' && errors.retailPrice && (
                           <p className="text-red-500 text-sm mt-1">{errors.retailPrice}</p>

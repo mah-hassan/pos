@@ -1,32 +1,23 @@
-import { ShoppingCart, PackageSearch, History, Store, Download } from 'lucide-react'
+import { ShoppingCart, PackageSearch, History, Store, Download, FileText } from 'lucide-react'
 import { useState } from 'react'
 import Products from './components/Products'
 import Invoice from './components/Invoice'
 import InvoiceHistory from './components/InvoiceHistory'
+import BackupModal from './components/BackupModal'
+import Reports from './components/Reports'
 import { IPC_CHANNELS, isSuccessResponse } from '../../shared/ipc'
 
-type CurrentPage = 'home' | 'products' | 'invoices' | 'invoice-retail' | 'invoice-wholesale'
+type CurrentPage =
+  | 'home'
+  | 'products'
+  | 'invoices'
+  | 'invoice-retail'
+  | 'invoice-wholesale'
+  | 'reports'
 
 export default function App() {
   const [currentPage, setCurrentPage] = useState<CurrentPage>('home')
-  const [isBackingUp, setIsBackingUp] = useState(false)
-
-  const handleBackup = async () => {
-    setIsBackingUp(true)
-    try {
-      const response = await window.electron.ipcRenderer.invoke(IPC_CHANNELS.BACKUP_DATABASE)
-      
-      if (isSuccessResponse(response)) {
-        alert(`تم حفظ النسخة الاحتياطية بنجاح`)
-      } else if (response.error?.code !== 'USER_CANCELLED') {
-        alert(`فشل حفظ النسخة الاحتياطية: ${response.error?.message}`)
-      }
-    } catch (error) {
-      alert('حدث خطأ أثناء حفظ النسخة الاحتياطية')
-    } finally {
-      setIsBackingUp(false)
-    }
-  }
+  const [showBackupModal, setShowBackupModal] = useState(false)
 
   return (
     <div className="w-full h-full bg-gray-100 text-gray-800 select-none">
@@ -49,12 +40,18 @@ export default function App() {
             الفواتير السابقة
           </button>
           <button
-            className="hover:text-green-600 flex items-center gap-2 transition-colors disabled:opacity-50"
-            onClick={handleBackup}
-            disabled={isBackingUp}
+            className="hover:text-purple-600 flex items-center gap-2 transition-colors"
+            onClick={() => setCurrentPage('reports')}
+          >
+            <FileText size={20} />
+            التقارير
+          </button>
+          <button
+            className="hover:text-green-600 flex items-center gap-2 transition-colors"
+            onClick={() => setShowBackupModal(true)}
           >
             <Download size={20} />
-            {isBackingUp ? 'جاري النسخ...' : 'نسخ احتياطي'}
+            نسخ احتياطي
           </button>
         </div>
 
@@ -104,6 +101,11 @@ export default function App() {
       )}
 
       {currentPage === 'invoices' && <InvoiceHistory onBack={() => setCurrentPage('home')} />}
+
+      {currentPage === 'reports' && <Reports onBack={() => setCurrentPage('home')} />}
+
+      {/* Backup Modal */}
+      {showBackupModal && <BackupModal onClose={() => setShowBackupModal(false)} />}
     </div>
   )
 }

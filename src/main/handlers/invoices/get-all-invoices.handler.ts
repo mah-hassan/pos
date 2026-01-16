@@ -16,7 +16,7 @@ export async function getAllInvoicesHandler(
   }
 ): Promise<IPCResponse<Invoice[]>> {
   try {
-    const repository = new InvoiceRepository()
+    const repository = InvoiceRepository.getInstance()
     const invoices = repository.findAll(options)
 
     return {

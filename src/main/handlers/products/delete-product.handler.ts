@@ -14,7 +14,7 @@ export async function deleteProductHandler(
   _event: Electron.IpcMainInvokeEvent,
   request: ProductDeleteRequest
 ): Promise<ProductDeleteResponse> {
-  const productRepo = new ProductRepository()
+  const productRepo = ProductRepository.getInstance()
 
   try {
     const existing = productRepo.findById(request.id)

@@ -29,12 +29,8 @@ export async function updateInvoiceHandler(
       }
     }
 
-    const repository = new InvoiceRepository()
-    const updatedInvoice = repository.update(
-      request.invoiceId,
-      request.items,
-      request.totalAmount
-    )
+    const repository = InvoiceRepository.getInstance()
+    const updatedInvoice = repository.update(request.invoiceId, request.items, request.totalAmount)
 
     if (!updatedInvoice) {
       return {

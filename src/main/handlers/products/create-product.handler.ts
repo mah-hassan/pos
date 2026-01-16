@@ -21,8 +21,8 @@ export async function createProductHandler(
       measurementType: request.measurementType,
       saleType: request.saleType
     })
-    
-    const productRepo = new ProductRepository()
+
+    const productRepo = ProductRepository.getInstance()
 
     // Check if barcode already exists
     if (request.barcode) {

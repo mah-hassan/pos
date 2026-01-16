@@ -3,10 +3,28 @@ import { getDatabase } from '../connection'
 import { Product } from '../../../shared/types'
 
 export class ProductRepository {
+  private static instance: ProductRepository | null = null
   private db: Database.Database
 
-  constructor() {
+  private constructor() {
     this.db = getDatabase()
+  }
+
+  /**
+   * Get singleton instance
+   */
+  public static getInstance(): ProductRepository {
+    if (!ProductRepository.instance) {
+      ProductRepository.instance = new ProductRepository()
+    }
+    return ProductRepository.instance
+  }
+
+  /**
+   * Reset singleton (for testing)
+   */
+  public static resetInstance(): void {
+    ProductRepository.instance = null
   }
 
   /**
@@ -15,7 +33,7 @@ export class ProductRepository {
   create(product: Omit<Product, 'id' | 'createdAt' | 'updatedAt'>): Product {
     try {
       console.log('[ProductRepository] Creating product:', product.name)
-      
+
       const stmt = this.db.prepare(`
         INSERT INTO products (
           name, barcode, description, measurementType, saleType,
@@ -51,7 +69,7 @@ export class ProductRepository {
       })
 
       console.log('[ProductRepository] Product inserted with ID:', result.lastInsertRowid)
-      
+
       // Fetch the created product
       return this.findById(result.lastInsertRowid as number)!
     } catch (error) {

@@ -11,7 +11,7 @@ import { ProductRepository } from '../../database/repositories/ProductRepository
  * Handler for getting all products
  */
 export async function getAllProductsHandler(): Promise<IPCResponse<Product[]>> {
-  const productRepo = new ProductRepository()
+  const productRepo = ProductRepository.getInstance()
 
   try {
     const products = productRepo.findAll()

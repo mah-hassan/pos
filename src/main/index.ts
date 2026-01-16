@@ -12,6 +12,10 @@ import {
 import { registerProductHandlers } from './handlers/productHandlers'
 import { registerInvoiceHandlers } from './handlers/invoiceHandlers'
 import { backupDatabaseHandler } from './handlers/system/backup-database.handler'
+import { autoBackupHandler } from './handlers/system/auto-backup.handler'
+import { restoreDatabaseHandler } from './handlers/system/restore-database.handler'
+import { cleanupOldInvoicesHandler } from './handlers/system/cleanup-old-invoices.handler'
+import { getReportsHandler } from './handlers/system/get-reports.handler'
 import { closeDatabase, getDatabase } from './database/connection'
 
 // Log application paths on startup
@@ -123,8 +127,23 @@ app.whenReady().then(() => {
   // Register all invoice handlers
   registerInvoiceHandlers()
 
-  // System backup handler
+  // System backup handlers
   ipcMain.handle(IPC_CHANNELS.BACKUP_DATABASE, backupDatabaseHandler)
+  ipcMain.handle(IPC_CHANNELS.AUTO_BACKUP, autoBackupHandler)
+  ipcMain.handle(IPC_CHANNELS.RESTORE_DATABASE, restoreDatabaseHandler)
+  ipcMain.handle(IPC_CHANNELS.CLEANUP_OLD_INVOICES, cleanupOldInvoicesHandler)
+  ipcMain.handle(IPC_CHANNELS.GET_REPORTS, getReportsHandler)
+
+  // Run automatic cleanup on app startup (in background)
+  cleanupOldInvoicesHandler()
+    .then((cleanupResult) => {
+      if (cleanupResult.success && cleanupResult.data.deletedCount > 0) {
+        console.log(`[Startup] Cleaned up ${cleanupResult.data.deletedCount} old invoices`)
+      }
+    })
+    .catch((error) => {
+      console.error('[Startup] Failed to cleanup old invoices:', error)
+    })
 
   // System ping - health check
   ipcMain.handle(IPC_CHANNELS.PING, async (): Promise<PingResponse> => {

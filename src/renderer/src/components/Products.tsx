@@ -1,5 +1,13 @@
 import { useState, useEffect } from 'react'
-import { ArrowRight, Plus, AlertTriangle, Search, Trash2, PackagePlus, ScanBarcode } from 'lucide-react'
+import {
+  ArrowRight,
+  Plus,
+  AlertTriangle,
+  Search,
+  Trash2,
+  PackagePlus,
+  ScanBarcode
+} from 'lucide-react'
 import { Product, ProductStockDisplay } from '../../../shared/types'
 import { ProductInsertionForm } from './ProductInsertionForm'
 import { ProductDetailsModal } from './ProductDetailsModal'

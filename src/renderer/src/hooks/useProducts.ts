@@ -61,18 +61,19 @@ export function useProducts() {
       try {
         const response = await window.api.product.delete({ id: productId })
 
-        let success = false
-        handleIPCResponse(response, {
-          onSuccess: () => {
-            success = true
-            loadProducts()
-          },
-          onError: (code, message) => {
-            console.error('Error deleting product:', code, message)
-            alert('فشل حذف المنتج')
-          }
+        return new Promise<boolean>((resolve) => {
+          handleIPCResponse(response, {
+            onSuccess: () => {
+              loadProducts()
+              resolve(true)
+            },
+            onError: (code, message) => {
+              console.error('Error deleting product:', code, message)
+              alert('فشل حذف المنتج')
+              resolve(false)
+            }
+          })
         })
-        return success
       } catch (error) {
         console.error('Unexpected error deleting product:', error)
         alert('فشل حذف المنتج')

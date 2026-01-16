@@ -22,7 +22,7 @@ export async function getInvoiceHandler(
       }
     }
 
-    const repository = new InvoiceRepository()
+    const repository = InvoiceRepository.getInstance()
     const invoice = repository.findById(id)
 
     if (!invoice) {

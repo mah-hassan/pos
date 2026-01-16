@@ -14,7 +14,7 @@ export async function updateProductHandler(
   _event: Electron.IpcMainInvokeEvent,
   request: ProductUpdateRequest
 ): Promise<ProductUpdateResponse> {
-  const productRepo = new ProductRepository()
+  const productRepo = ProductRepository.getInstance()
 
   try {
     const existing = productRepo.findById(request.id)

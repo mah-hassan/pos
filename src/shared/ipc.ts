@@ -70,7 +70,11 @@ export const IPC_CHANNELS = {
   // System operations
   PING: 'system:ping',
   GET_APP_INFO: 'system:app-info',
-  BACKUP_DATABASE: 'system:backup-database'
+  BACKUP_DATABASE: 'system:backup-database',
+  AUTO_BACKUP: 'system:auto-backup',
+  RESTORE_DATABASE: 'system:restore-database',
+  CLEANUP_OLD_INVOICES: 'system:cleanup-old-invoices',
+  GET_REPORTS: 'system:get-reports'
 } as const
 
 export type IPCChannel = (typeof IPC_CHANNELS)[keyof typeof IPC_CHANNELS]

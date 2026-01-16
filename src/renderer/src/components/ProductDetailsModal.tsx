@@ -1,7 +1,9 @@
 import { useState, useEffect } from 'react'
-import { X, Save, Package } from 'lucide-react'
+import { X, Save, Package, Barcode, Printer } from 'lucide-react'
 import { Product } from '../../../shared/types'
 import { baseUnitsToPackages, packagesToBaseUnits } from '../../../utils/stockConversions'
+import { validatePrice as sharedValidatePrice } from '../utils/formValidation'
+import { PrintBarcodeLabelModal } from './PrintBarcodeLabelModal'
 
 interface ProductDetailsModalProps {
   product: Product
@@ -15,7 +17,8 @@ export const ProductDetailsModal: React.FC<ProductDetailsModalProps> = ({
   onSave
 }) => {
   const [editedProduct, setEditedProduct] = useState<Product>(product)
-
+  const [errors, setErrors] = useState<Record<string, string>>({})
+  const [showPrintModal, setShowPrintModal] = useState<boolean>(false)
   // Display values for sale stock (packages + pieces)
   const [displaySalePackages, setDisplaySalePackages] = useState<number>(0)
   const [displaySalePieces, setDisplaySalePieces] = useState<number>(0)
@@ -74,13 +77,25 @@ export const ProductDetailsModal: React.FC<ProductDetailsModalProps> = ({
 
   const handleChange = (field: string, value: unknown): void => {
     setEditedProduct((prev) => ({ ...prev, [field]: value }))
+    // Clear error when field changes
+    if (errors[field]) {
+      setErrors((prev) => ({ ...prev, [field]: '' }))
+    }
+  }
+
+  const validatePrice = (value: string | number, fieldName: string): number | null => {
+    return sharedValidatePrice(
+      value,
+      (error) => setErrors((prev) => ({ ...prev, [fieldName]: error })),
+      () => setErrors((prev) => ({ ...prev, [fieldName]: '' }))
+    )
   }
 
   const handleNestedChange = (parent: string, field: string, value: unknown): void => {
     setEditedProduct((prev) => ({
       ...prev,
       [parent]: {
-        ...(prev[parent as keyof Product] as Record<string, unknown> | undefined || {}),
+        ...((prev[parent as keyof Product] as Record<string, unknown> | undefined) || {}),
         [field]: value
       }
     }))
@@ -146,6 +161,14 @@ export const ProductDetailsModal: React.FC<ProductDetailsModalProps> = ({
     onSave(editedProduct)
   }
 
+  const generateBarcode = (): void => {
+    // Generate a simple barcode based on product ID and timestamp
+    const timestamp = Date.now().toString().slice(-6)
+    const productIdPart = editedProduct.id.toString().padStart(4, '0')
+    const generatedBarcode = `${productIdPart}${timestamp}`
+    handleChange('barcode', generatedBarcode)
+  }
+
   return (
     <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4">
       <div className="bg-white rounded-lg max-w-3xl w-full max-h-[90vh] overflow-hidden flex flex-col">
@@ -155,9 +178,22 @@ export const ProductDetailsModal: React.FC<ProductDetailsModalProps> = ({
             <Package className="w-6 h-6 text-blue-600" />
             <h2 className="text-2xl font-bold text-gray-900">تفاصيل المنتج</h2>
           </div>
-          <button onClick={onClose} className="text-gray-400 hover:text-gray-600 transition-colors">
-            <X className="w-6 h-6" />
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              onClick={() => setShowPrintModal(true)}
+              className="px-4 py-2 bg-green-600 text-white rounded-lg hover:bg-green-700 transition-colors flex items-center gap-2"
+              title="طباعة ملصق باركود"
+            >
+              <Printer className="w-4 h-4" />
+              طباعة ملصق باركود
+            </button>
+            <button
+              onClick={onClose}
+              className="text-gray-400 hover:text-gray-600 transition-colors"
+            >
+              <X className="w-6 h-6" />
+            </button>
+          </div>
         </div>
 
         {/* Content */}
@@ -180,12 +216,26 @@ export const ProductDetailsModal: React.FC<ProductDetailsModalProps> = ({
                 </div>
                 <div>
                   <label className="block text-sm font-medium text-gray-700 mb-2">الباركود</label>
-                  <input
-                    type="text"
-                    value={editedProduct.barcode || ''}
-                    onChange={(e) => handleChange('barcode', e.target.value)}
-                    className="w-full px-3 py-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
-                  />
+                  <div className="relative">
+                    <input
+                      type="text"
+                      value={editedProduct.barcode || ''}
+                      onChange={(e) => handleChange('barcode', e.target.value)}
+                      className="w-full px-3 py-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+                      placeholder={!editedProduct.barcode ? 'اضغط لإنشاء باركود تلقائي' : ''}
+                    />
+                    {!editedProduct.barcode && (
+                      <button
+                        type="button"
+                        onClick={generateBarcode}
+                        className="absolute left-2 top-1/2 -translate-y-1/2 flex items-center gap-1 px-3 py-1 bg-blue-600 hover:bg-blue-700 text-white text-sm rounded transition-colors"
+                        title="إنشاء باركود"
+                      >
+                        <Barcode className="w-4 h-4" />
+                        <span>إنشاء</span>
+                      </button>
+                    )}
+                  </div>
                 </div>
                 <div className="md:col-span-2">
                   <label className="block text-sm font-medium text-gray-700 mb-2">الوصف</label>
@@ -379,10 +429,28 @@ export const ProductDetailsModal: React.FC<ProductDetailsModalProps> = ({
                     </label>
                     <input
                       type="text"
-                      value={editedProduct.retailPrice}
-                      onChange={(e) => handleChange('retailPrice', parseFloat(e.target.value) || 0)}
-                      className="w-full px-3 py-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+                      value={
+                        editedProduct.retailPrice === 0 || editedProduct.retailPrice === ''
+                          ? ''
+                          : String(editedProduct.retailPrice)
+                      }
+                      onChange={(e) => handleChange('retailPrice', e.target.value)}
+                      onBlur={(e) => {
+                        if (e.target.value.trim() && e.target.value !== '') {
+                          const validated = validatePrice(e.target.value, 'retailPrice')
+                          if (validated !== null) {
+                            handleChange('retailPrice', validated)
+                          }
+                        }
+                      }}
+                      className={`w-full px-3 py-2 border rounded-md focus:ring-2 focus:ring-blue-500 focus:border-blue-500 ${
+                        errors.retailPrice ? 'border-red-500' : 'border-gray-300'
+                      }`}
+                      placeholder="0.00"
                     />
+                    {errors.retailPrice && (
+                      <p className="text-red-500 text-sm mt-1">{errors.retailPrice}</p>
+                    )}
                   </div>
                 )}
                 {editedProduct.wholesalePrice !== undefined && (
@@ -392,12 +460,28 @@ export const ProductDetailsModal: React.FC<ProductDetailsModalProps> = ({
                     </label>
                     <input
                       type="text"
-                      value={editedProduct.wholesalePrice}
-                      onChange={(e) =>
-                        handleChange('wholesalePrice', parseFloat(e.target.value) || 0)
+                      value={
+                        editedProduct.wholesalePrice === 0 || editedProduct.wholesalePrice === ''
+                          ? ''
+                          : String(editedProduct.wholesalePrice)
                       }
-                      className="w-full px-3 py-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+                      onChange={(e) => handleChange('wholesalePrice', e.target.value)}
+                      onBlur={(e) => {
+                        if (e.target.value.trim() && e.target.value !== '') {
+                          const validated = validatePrice(e.target.value, 'wholesalePrice')
+                          if (validated !== null) {
+                            handleChange('wholesalePrice', validated)
+                          }
+                        }
+                      }}
+                      className={`w-full px-3 py-2 border rounded-md focus:ring-2 focus:ring-blue-500 focus:border-blue-500 ${
+                        errors.wholesalePrice ? 'border-red-500' : 'border-gray-300'
+                      }`}
+                      placeholder="0.00"
                     />
+                    {errors.wholesalePrice && (
+                      <p className="text-red-500 text-sm mt-1">{errors.wholesalePrice}</p>
+                    )}
                   </div>
                 )}
               </div>
@@ -453,6 +537,11 @@ export const ProductDetailsModal: React.FC<ProductDetailsModalProps> = ({
           </button>
         </div>
       </div>
+
+      {/* Print Barcode Label Modal */}
+      {showPrintModal && (
+        <PrintBarcodeLabelModal product={editedProduct} onClose={() => setShowPrintModal(false)} />
+      )}
     </div>
   )
 }

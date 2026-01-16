@@ -4,10 +4,28 @@ import { Invoice, SaleItem } from '../../../shared/types'
 import { ProductRepository } from './ProductRepository'
 
 export class InvoiceRepository {
+  private static instance: InvoiceRepository | null = null
   private db: Database.Database
 
-  constructor() {
+  private constructor() {
     this.db = getDatabase()
+  }
+
+  /**
+   * Get singleton instance
+   */
+  public static getInstance(): InvoiceRepository {
+    if (!InvoiceRepository.instance) {
+      InvoiceRepository.instance = new InvoiceRepository()
+    }
+    return InvoiceRepository.instance
+  }
+
+  /**
+   * Reset singleton (for testing)
+   */
+  public static resetInstance(): void {
+    InvoiceRepository.instance = null
   }
 
   /**
@@ -23,9 +41,9 @@ export class InvoiceRepository {
     const hour = String(now.getHours()).padStart(2, '0')
     const minute = String(now.getMinutes()).padStart(2, '0')
     const second = String(now.getSeconds()).padStart(2, '0')
-    
+
     const dateTimeStr = `${year}${month}${day}-${hour}${minute}${second}`
-    
+
     // Get count of invoices with same datetime prefix to handle rapid requests
     const stmt = this.db.prepare(`
       SELECT COUNT(*) as count
@@ -73,7 +91,7 @@ export class InvoiceRepository {
       const invoiceId = result.lastInsertRowid as number
 
       // Use ProductRepository to update stock
-      const productRepo = new ProductRepository()
+      const productRepo = ProductRepository.getInstance()
 
       // Insert items and update stock
       for (const item of inv.items) {
@@ -95,15 +113,17 @@ export class InvoiceRepository {
           // Get product to check package size for wholesale
           const product = productRepo.findById(item.productId)
           let quantityToDeduct = item.quantity
-          
+
           if (item.saleType === 'wholesale' && product?.packageDefinition?.packageSize) {
             // Wholesale: multiply by package size
             quantityToDeduct = item.quantity * product.packageDefinition.packageSize
           }
-          
+
           const updated = productRepo.updateSaleStock(item.productId, quantityToDeduct)
           if (!updated) {
-            throw new Error(`رصيد البيع غير كافي للمنتج: ${item.productName}\nيرجى إعادة تعبئة المخزون والمحاولة لاحقاً`)
+            throw new Error(
+              `رصيد البيع غير كافي للمنتج: ${item.productName}\nيرجى إعادة تعبئة المخزون والمحاولة لاحقاً`
+            )
           }
         }
       }
@@ -146,67 +166,71 @@ export class InvoiceRepository {
       )
     `)
 
-    const transaction = this.db.transaction((id: number, items: SaleItem[], totalAmount: number) => {
-      const productRepo = new ProductRepository()
+    const transaction = this.db.transaction(
+      (id: number, items: SaleItem[], totalAmount: number) => {
+        const productRepo = ProductRepository.getInstance()
 
-      // Step 1: Restore stock from old items (add back to stock)
-      for (const oldItem of currentInvoice.items) {
-        if (oldItem.measurementType === 'unit') {
-          const product = productRepo.findById(oldItem.productId)
-          let quantityToRestore = oldItem.quantity
-          
-          if (oldItem.saleType === 'wholesale' && product?.packageDefinition?.packageSize) {
-            quantityToRestore = oldItem.quantity * product.packageDefinition.packageSize
-          }
-          
-          // Add back to stock
-          const restoreStmt = this.db.prepare(`
+        // Step 1: Restore stock from old items (add back to stock)
+        for (const oldItem of currentInvoice.items) {
+          if (oldItem.measurementType === 'unit') {
+            const product = productRepo.findById(oldItem.productId)
+            let quantityToRestore = oldItem.quantity
+
+            if (oldItem.saleType === 'wholesale' && product?.packageDefinition?.packageSize) {
+              quantityToRestore = oldItem.quantity * product.packageDefinition.packageSize
+            }
+
+            // Add back to stock
+            const restoreStmt = this.db.prepare(`
             UPDATE products
             SET saleStock_stock = saleStock_stock + ?,
                 updatedAt = datetime('now', 'localtime')
             WHERE id = ?
           `)
-          restoreStmt.run(quantityToRestore, oldItem.productId)
-        }
-      }
-
-      // Step 2: Delete old items
-      deleteItems.run(id)
-
-      // Step 3: Update invoice total
-      updateInvoice.run(totalAmount, id)
-
-      // Step 4: Insert new items and deduct stock
-      for (const item of items) {
-        insertItem.run({
-          invoiceId: id,
-          productId: item.productId,
-          productName: item.productName,
-          measurementType: item.measurementType,
-          quantity: item.quantity,
-          saleType: item.saleType,
-          unitPrice: item.unitPrice,
-          totalPrice: item.totalPrice
-        })
-
-        // Deduct stock for new items
-        if (item.measurementType === 'unit') {
-          const product = productRepo.findById(item.productId)
-          let quantityToDeduct = item.quantity
-          
-          if (item.saleType === 'wholesale' && product?.packageDefinition?.packageSize) {
-            quantityToDeduct = item.quantity * product.packageDefinition.packageSize
-          }
-          
-          const updated = productRepo.updateSaleStock(item.productId, quantityToDeduct)
-          if (!updated) {
-            throw new Error(`رصيد البيع غير كافي للمنتج: ${item.productName}\nيرجى إعادة تعبئة المخزون والمحاولة لاحقاً`)
+            restoreStmt.run(quantityToRestore, oldItem.productId)
           }
         }
-      }
 
-      return id
-    })
+        // Step 2: Delete old items
+        deleteItems.run(id)
+
+        // Step 3: Update invoice total
+        updateInvoice.run(totalAmount, id)
+
+        // Step 4: Insert new items and deduct stock
+        for (const item of items) {
+          insertItem.run({
+            invoiceId: id,
+            productId: item.productId,
+            productName: item.productName,
+            measurementType: item.measurementType,
+            quantity: item.quantity,
+            saleType: item.saleType,
+            unitPrice: item.unitPrice,
+            totalPrice: item.totalPrice
+          })
+
+          // Deduct stock for new items
+          if (item.measurementType === 'unit') {
+            const product = productRepo.findById(item.productId)
+            let quantityToDeduct = item.quantity
+
+            if (item.saleType === 'wholesale' && product?.packageDefinition?.packageSize) {
+              quantityToDeduct = item.quantity * product.packageDefinition.packageSize
+            }
+
+            const updated = productRepo.updateSaleStock(item.productId, quantityToDeduct)
+            if (!updated) {
+              throw new Error(
+                `رصيد البيع غير كافي للمنتج: ${item.productName}\nيرجى إعادة تعبئة المخزون والمحاولة لاحقاً`
+              )
+            }
+          }
+        }
+
+        return id
+      }
+    )
 
     transaction(parseInt(invoiceId), newItems, newTotalAmount)
 
@@ -249,10 +273,7 @@ export class InvoiceRepository {
   /**
    * Get all invoices with optional filtering
    */
-  findAll(options?: {
-    limit?: number
-    offset?: number
-  }): Invoice[] {
+  findAll(options?: { limit?: number; offset?: number }): Invoice[] {
     let query = 'SELECT * FROM invoices WHERE 1=1'
     const params: any[] = []
 

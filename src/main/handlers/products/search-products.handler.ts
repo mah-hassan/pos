@@ -15,7 +15,7 @@ export async function searchProductsHandler(
   _event: Electron.IpcMainInvokeEvent,
   request: ProductSearchRequest
 ): Promise<IPCResponse<Product[]>> {
-  const productRepo = new ProductRepository()
+  const productRepo = ProductRepository.getInstance()
 
   try {
     const products = productRepo.search(request.query, request.barcode)

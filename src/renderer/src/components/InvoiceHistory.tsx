@@ -24,10 +24,9 @@ export default function InvoiceHistory({ onBack }: InvoiceHistoryProps): React.R
   const loadInvoices = async (): Promise<void> => {
     setIsLoading(true)
     try {
-      const response = await window.electron.ipcRenderer.invoke(
-        IPC_CHANNELS.INVOICE_GET_ALL,
-        { limit: 100 }
-      )
+      const response = await window.electron.ipcRenderer.invoke(IPC_CHANNELS.INVOICE_GET_ALL, {
+        limit: 100
+      })
 
       if (isSuccessResponse(response)) {
         setInvoices(response.data as Invoice[])
@@ -65,7 +64,7 @@ export default function InvoiceHistory({ onBack }: InvoiceHistoryProps): React.R
 
   const handleQuantityChange = (index: number, newQuantity: number): void => {
     if (newQuantity <= 0) return
-    
+
     const newItems = [...editedItems]
     newItems[index] = {
       ...newItems[index],
@@ -87,14 +86,11 @@ export default function InvoiceHistory({ onBack }: InvoiceHistoryProps): React.R
     try {
       const totalAmount = editedItems.reduce((sum, item) => sum + item.totalPrice, 0)
 
-      const response = await window.electron.ipcRenderer.invoke(
-        IPC_CHANNELS.INVOICE_UPDATE,
-        {
-          invoiceId: selectedInvoice.id,
-          items: editedItems,
-          totalAmount
-        }
-      )
+      const response = await window.electron.ipcRenderer.invoke(IPC_CHANNELS.INVOICE_UPDATE, {
+        invoiceId: selectedInvoice.id,
+        items: editedItems,
+        totalAmount
+      })
 
       if (isSuccessResponse(response)) {
         // Reload invoices and update selected invoice
@@ -307,7 +303,9 @@ export default function InvoiceHistory({ onBack }: InvoiceHistoryProps): React.R
                               min="1"
                               step={item.measurementType === 'weight' ? '0.1' : '1'}
                               value={item.quantity}
-                              onChange={(e) => handleQuantityChange(index, parseFloat(e.target.value) || 0)}
+                              onChange={(e) =>
+                                handleQuantityChange(index, parseFloat(e.target.value) || 0)
+                              }
                               className="w-20 px-2 py-1 border border-gray-300 rounded text-center"
                             />
                           ) : (

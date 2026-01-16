@@ -13,7 +13,7 @@ export async function getProductHandler(
   _event: Electron.IpcMainInvokeEvent,
   request: { id: number }
 ): Promise<ProductGetResponse> {
-  const productRepo = new ProductRepository()
+  const productRepo = ProductRepository.getInstance()
 
   try {
     const product = productRepo.findById(request.id)

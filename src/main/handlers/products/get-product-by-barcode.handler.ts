@@ -22,7 +22,7 @@ export async function getProductByBarcodeHandler(
       }
     }
 
-    const repository = new ProductRepository()
+    const repository = ProductRepository.getInstance()
     const product = repository.findByBarcode(barcode)
 
     if (!product) {

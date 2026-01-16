@@ -15,6 +15,7 @@ import {
 import { Product, SaleType, Invoice as InvoiceType } from '../../../shared/types'
 import { useBarcodeScanner } from '../hooks/useBarcodeScanner'
 import { IPC_CHANNELS, isSuccessResponse } from '../../../shared/ipc'
+import { parseWeightBarcode } from '../../../shared/utils'
 
 interface InvoiceItem {
   product: Product
@@ -36,45 +37,47 @@ export default function Invoice({ saleType, onBack }: InvoiceProps): React.React
   const [isLoadingProduct, setIsLoadingProduct] = useState(false)
   const [isSaving, setIsSaving] = useState(false)
   const [showCheckoutModal, setShowCheckoutModal] = useState(false)
+  const [showSuccessModal, setShowSuccessModal] = useState(false)
+  const [successMessage, setSuccessMessage] = useState('')
   const barcodeInputRef = useRef<HTMLInputElement>(null)
   const quantityRefs = useRef<{ [key: string]: HTMLInputElement | null }>({})
+  const timeoutRefs = useRef<NodeJS.Timeout[]>([]) // Track all timeouts for cleanup
 
   // Barcode scanner integration
   const { isScanning } = useBarcodeScanner({
     onScan: (code) => {
-      console.log(`[Invoice] Barcode scanned from hook: "${code}"`)
       handleBarcodeSubmit(code)
     },
     minLength: 4,
     enabled: true
   })
 
-  // Focus barcode input on mount
+  // Focus barcode input on mount and cleanup timeouts on unmount
   useEffect(() => {
-    console.log(`[Invoice] Component mounted, focusing barcode input`)
     barcodeInputRef.current?.focus()
+
+    return () => {
+      // Cleanup all pending timeouts to prevent memory leaks
+      timeoutRefs.current.forEach(clearTimeout)
+      timeoutRefs.current = []
+    }
   }, [])
 
   const getProductByBarcode = async (barcode: string): Promise<Product | null> => {
-    console.log(`[Invoice] Getting product by barcode: "${barcode}"`)
     const response = await window.electron.ipcRenderer.invoke(
       IPC_CHANNELS.PRODUCT_GET_BY_BARCODE,
       barcode
     )
-    
-    console.log(`[Invoice] Product response: Success=${response.success} | Data=${response.data ? 'Found' : 'Not Found'}`)
-    
+
     if (isSuccessResponse(response)) {
       return response.data as Product | null
     }
-    
+
     return null
   }
 
   const handleBarcodeSubmit = async (barcode: string): Promise<void> => {
-    console.log(`[Invoice] handleBarcodeSubmit called with: "${barcode}" | isLoadingProduct: ${isLoadingProduct}`)
     if (!barcode.trim()) {
-      console.log(`[Invoice] Empty barcode, ignoring`)
       return
     }
 
@@ -82,10 +85,17 @@ export default function Invoice({ saleType, onBack }: InvoiceProps): React.React
     setIsLoadingProduct(true)
 
     try {
-      const product = await getProductByBarcode(barcode.trim())
+      // Parse barcode to check if it's a weighted barcode
+      const parsedBarcode = parseWeightBarcode(barcode.trim())
+
+      // Determine which barcode to use for product lookup
+      const lookupBarcode = parsedBarcode.isWeightBarcode
+        ? parsedBarcode.productCode!
+        : barcode.trim()
+
+      const product = await getProductByBarcode(lookupBarcode)
 
       if (!product) {
-        console.log(`[Invoice] Product not found for barcode: "${barcode}"`)
         setError(`المنتج غير موجود: ${barcode}`)
         setIsLoadingProduct(false)
         setBarcodeInput('')
@@ -103,7 +113,8 @@ export default function Invoice({ saleType, onBack }: InvoiceProps): React.React
       } else {
         // Product has specific sale type, use it
         itemSaleType = product.saleType
-        unitPrice = product.saleType === 'retail' ? product.retailPrice || 0 : product.wholesalePrice || 0
+        unitPrice =
+          product.saleType === 'retail' ? product.retailPrice || 0 : product.wholesalePrice || 0
       }
 
       if (unitPrice === 0) {
@@ -113,13 +124,23 @@ export default function Invoice({ saleType, onBack }: InvoiceProps): React.React
         return
       }
 
+      // Determine quantity based on barcode type
+      let quantity = 1
+      let calculatedTotalPrice = unitPrice
+
+      if (parsedBarcode.isWeightBarcode && product.measurementType === 'weight') {
+        // For weighted products, use the weight from barcode
+        quantity = parsedBarcode.weightInKg!
+        calculatedTotalPrice = unitPrice * quantity
+      }
+
       // Check if product already exists in items with same sale type
       const existingItemIndex = items.findIndex(
         (item) => item.product.id === product.id && item.itemSaleType === itemSaleType
       )
 
-      if (existingItemIndex !== -1) {
-        // Increment quantity if already exists
+      if (existingItemIndex !== -1 && product.measurementType === 'unit') {
+        // Only increment quantity for unit products
         const newItems = [...items]
         newItems[existingItemIndex].quantity += 1
         newItems[existingItemIndex].totalPrice =
@@ -127,32 +148,34 @@ export default function Invoice({ saleType, onBack }: InvoiceProps): React.React
         setItems(newItems)
 
         // Focus on the quantity input of the existing item
-        setTimeout(() => {
+        const timeout = setTimeout(() => {
           const input = quantityRefs.current[`${product.id}-${itemSaleType}`]
           if (input) {
             input.focus()
             input.select()
           }
         }, 0)
+        timeoutRefs.current.push(timeout)
       } else {
-        // Add new item
+        // Add new item (or add weighted item even if product exists)
         const newItem: InvoiceItem = {
           product,
-          quantity: 1,
+          quantity,
           itemSaleType,
           unitPrice,
-          totalPrice: unitPrice
+          totalPrice: calculatedTotalPrice
         }
         setItems([...items, newItem])
 
         // Focus on the quantity input of the new item
-        setTimeout(() => {
+        const timeout = setTimeout(() => {
           const input = quantityRefs.current[`${product.id}-${itemSaleType}`]
           if (input) {
             input.focus()
             input.select()
           }
         }, 0)
+        timeoutRefs.current.push(timeout)
       }
 
       setBarcodeInput('')
@@ -166,22 +189,20 @@ export default function Invoice({ saleType, onBack }: InvoiceProps): React.React
 
   const handleManualBarcodeSubmit = (e: React.FormEvent): void => {
     e.preventDefault()
-    console.log(`[Invoice] Manual barcode submit with: "${barcodeInput}"`)
     handleBarcodeSubmit(barcodeInput)
   }
-  
+
   const handleBarcodePaste = (e: React.ClipboardEvent<HTMLInputElement>): void => {
     const pastedText = e.clipboardData.getData('text')
-    console.log(`[Invoice] Barcode pasted: "${pastedText}"`)
-    
+
     // Auto-submit after paste
-    setTimeout(() => {
+    const timeout = setTimeout(() => {
       if (pastedText.trim().length >= 4) {
-        console.log(`[Invoice] Auto-submitting pasted barcode`)
         handleBarcodeSubmit(pastedText.trim())
         setBarcodeInput('')
       }
     }, 50)
+    timeoutRefs.current.push(timeout)
   }
 
   const handleItemSaleTypeChange = (
@@ -193,7 +214,9 @@ export default function Invoice({ saleType, onBack }: InvoiceProps): React.React
       if (item.product.id === Number(productId) && item.itemSaleType === currentSaleType) {
         // Update price based on new sale type
         const newUnitPrice =
-          newSaleType === 'retail' ? item.product.retailPrice || 0 : item.product.wholesalePrice || 0
+          newSaleType === 'retail'
+            ? item.product.retailPrice || 0
+            : item.product.wholesalePrice || 0
         return {
           ...item,
           itemSaleType: newSaleType,
@@ -235,7 +258,11 @@ export default function Invoice({ saleType, onBack }: InvoiceProps): React.React
   }
 
   const handleRemoveItem = (productId: string, itemSaleType: SaleType): void => {
-    setItems(items.filter((item) => !(item.product.id === Number(productId) && item.itemSaleType === itemSaleType)))
+    setItems(
+      items.filter(
+        (item) => !(item.product.id === Number(productId) && item.itemSaleType === itemSaleType)
+      )
+    )
     barcodeInputRef.current?.focus()
   }
 
@@ -276,31 +303,36 @@ export default function Invoice({ saleType, onBack }: InvoiceProps): React.React
       if (isSuccessResponse(response)) {
         if (shouldPrint) {
           // TODO: Implement print functionality
-          console.log('Print invoice:', response.data)
         }
         const invoiceData = response.data as { invoiceNumber: string }
-        alert(`تم حفظ الفاتورة بنجاح\nرقم الفاتورة: ${invoiceData.invoiceNumber}\nالإجمالي: ${totalAmount.toFixed(2)} ج`)
 
-        console.log(`[Invoice] ✓ Invoice saved successfully: ${invoiceData.invoiceNumber} | Resetting state`)
+        // Show success modal instead of blocking alert
+        setSuccessMessage(
+          `تم حفظ الفاتورة بنجاح\nرقم الفاتورة: ${invoiceData.invoiceNumber}\nالإجمالي: ${totalAmount.toFixed(2)} ج`
+        )
+        setShowSuccessModal(true)
+
         // Reset the invoice state
         setItems([])
         setBarcodeInput('')
         setShowCheckoutModal(false)
         setError(null)
-        
-        // Refocus barcode input immediately and verify
-        setTimeout(() => {
-          const activeEl = document.activeElement
-          console.log(`[Invoice] Before refocus - Active element: ${activeEl?.tagName} | ID: ${(activeEl as HTMLElement)?.id || 'none'}`)
-          
-          if (barcodeInputRef.current) {
-            barcodeInputRef.current.focus()
-            barcodeInputRef.current.select()
-            console.log(`[Invoice] After refocus - Input focused: ${document.activeElement === barcodeInputRef.current}`)
-          } else {
-            console.log(`[Invoice] ERROR: barcodeInputRef.current is null!`)
-          }
-        }, 100)
+
+        // Clear quantity refs to free memory
+        quantityRefs.current = {}
+
+        // Close success modal after 2 seconds and restore focus
+        const timeout1 = setTimeout(() => {
+          setShowSuccessModal(false)
+          setSuccessMessage('')
+
+          // Restore focus to barcode input
+          const timeout2 = setTimeout(() => {
+            barcodeInputRef.current?.focus()
+          }, 100)
+          timeoutRefs.current.push(timeout2)
+        }, 2000)
+        timeoutRefs.current.push(timeout1)
       } else {
         // Show the exact error message from the backend
         setError(response.error?.message || 'فشل حفظ الفاتورة')
@@ -359,16 +391,8 @@ export default function Invoice({ saleType, onBack }: InvoiceProps): React.React
               type="text"
               placeholder="امسح الباركود أو أدخله يدوياً..."
               value={barcodeInput}
-              onChange={(e) => {
-                console.log(`[Invoice] Input onChange: "${e.target.value}" | Disabled: ${isLoadingProduct} | Event type: ${e.type}`)
-                setBarcodeInput(e.target.value)
-              }}
+              onChange={(e) => setBarcodeInput(e.target.value)}
               onPaste={handleBarcodePaste}
-              onFocus={() => console.log(`[Invoice] ✓ Input FOCUSED | Value: "${barcodeInput}" | Disabled: ${isLoadingProduct}`)}
-              onBlur={() => console.log(`[Invoice] Input blurred`)}
-              onKeyDown={(e) => console.log(`[Invoice] Input keyDown: ${e.key} | Value: "${barcodeInput}" | Will be prevented: false`)}
-              onKeyPress={(e) => console.log(`[Invoice] Input keyPress: ${e.key}`)}
-              onInput={(e) => console.log(`[Invoice] Input onInput event fired | Value: ${(e.target as HTMLInputElement).value}`)}
               disabled={isLoadingProduct}
               className="w-full pr-10 pl-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 text-lg"
               autoComplete="off"
@@ -420,7 +444,10 @@ export default function Invoice({ saleType, onBack }: InvoiceProps): React.React
               </thead>
               <tbody className="divide-y divide-gray-200">
                 {items.map((item, index) => (
-                  <tr key={`${item.product.id}-${item.itemSaleType}-${index}`} className="hover:bg-gray-50">
+                  <tr
+                    key={`${item.product.id}-${item.itemSaleType}-${index}`}
+                    className="hover:bg-gray-50"
+                  >
                     <td className="px-6 py-4">
                       <div>
                         <p className="font-medium text-gray-900">{item.product.name}</p>
@@ -607,12 +634,31 @@ export default function Invoice({ saleType, onBack }: InvoiceProps): React.React
               onClick={() => {
                 setShowCheckoutModal(false)
                 setError(null)
+                // Restore focus when modal is closed
+                setTimeout(() => {
+                  barcodeInputRef.current?.focus()
+                }, 100)
               }}
               disabled={isSaving}
               className="mt-4 w-full px-4 py-2 text-gray-600 hover:bg-gray-100 rounded-lg transition-colors"
             >
               إلغاء
             </button>
+          </div>
+        </div>
+      )}
+
+      {/* Success Modal */}
+      {showSuccessModal && (
+        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
+          <div className="bg-white rounded-lg shadow-xl p-8 w-full max-w-md animate-scale-in">
+            <div className="flex flex-col items-center">
+              <div className="w-16 h-16 bg-green-100 rounded-full flex items-center justify-center mb-4">
+                <CheckCircle size={40} className="text-green-600" />
+              </div>
+              <h3 className="text-2xl font-bold text-gray-800 mb-4 text-center">تم بنجاح!</h3>
+              <p className="text-gray-600 text-center whitespace-pre-line">{successMessage}</p>
+            </div>
           </div>
         </div>
       )}
